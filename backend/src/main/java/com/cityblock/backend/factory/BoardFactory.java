@@ -59,11 +59,15 @@ public class BoardFactory {
         board.setSpaces(spaces);
 
         // cards
-        Deck chanceDeck = loadDeck(CHANCE);
-        Deck troubleDeck = loadDeck(TROUBLE);
-        board.setDecks(List.of(chanceDeck, troubleDeck));
+        board.setDecks(createDecks());
         
         board.setPieces(new ArrayList<>());
+    }
+
+    public List<Deck> createDecks() throws IOException {
+        Deck chanceDeck = loadDeck(CHANCE);
+        Deck troubleDeck = loadDeck(TROUBLE);
+        return List.of(chanceDeck, troubleDeck);
     }
 
     private List<Space> loadSpaces(String resourcePath, Map<String, Group> groupsByName) throws IOException {

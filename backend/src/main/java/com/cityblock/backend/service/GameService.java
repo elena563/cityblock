@@ -23,12 +23,14 @@ public class GameService {
 
     private final BoardService boardService;
     private final BalanceService balanceService;
+    private final RoomService roomService;
     private final DBRepository dbRepository;
     private final ObjectMapper objectMapper;
 
-    public GameService(BoardService boardService, BalanceService balanceService, DBRepository dbRepository, ObjectMapper objectMapper) {
+    public GameService(BoardService boardService, BalanceService balanceService, RoomService roomService, DBRepository dbRepository, ObjectMapper objectMapper) {
         this.boardService = boardService;
         this.balanceService = balanceService;
+        this.roomService = roomService;
         this.dbRepository = dbRepository;
         this.objectMapper = objectMapper;
     }
@@ -65,13 +67,14 @@ public class GameService {
         }
     }
 
-    public MoveResult handleDiceRoll(String playerId, String token, String roomId) {
-        if (playerId == null || token == null || roomId == null) {
+    public MoveResult handleDiceRoll(String token, String roomId) {
+        if (token == null || roomId == null) {
             throw new IllegalArgumentException("Player ID, token, and room ID cannot be null");
         }
 
-        Player player = balanceService.getPlayer(playerId);
-        if (player == null || !token.equals(player.getToken())) {
+        Player player = roomService.getPlayerByToken(token);
+        String playerId = player != null ? player.getId() : null;
+        if (player == null || !player.getId().equals(playerId)) {
             throw new IllegalArgumentException("Invalid player or token");
         }
 

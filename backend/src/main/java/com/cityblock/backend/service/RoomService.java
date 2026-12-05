@@ -35,6 +35,9 @@ public class RoomService {
     private static final String GAME_PROPERTY = "game";
     private static final String TURNS_COLLECTION = "turns";
 
+    private static final int STARTING_BALANCE = 1500;
+    private static final String ACTIVE_STATUS = "ACTIVE";
+
     public record PlayerCredentials(String id, String token) {}
 
     public RoomService(DBRepository dbRepository, BoardService boardService) {
@@ -48,10 +51,48 @@ public class RoomService {
 
         String token = UUID.randomUUID().toString();
         player.put("token", token);
-        player.put("balance", 1500);
-        player.put("status", "ACTIVE");
+        player.put("balance", STARTING_BALANCE);
+        player.put("status", ACTIVE_STATUS);
         String id = extractId(dbRepository.insert(PLAYERS_COLLECTION, player.toString()));
         return new PlayerCredentials(id, token);
+    }
+
+    public Player getPlayerByToken(String token) {
+        if (token == null) {
+            return null;
+        }
+        String response = dbRepository.findByField(PLAYERS_COLLECTION, "token", token);
+        if (response == null || !response.startsWith("OK ")) {
+            return null;
+        }
+        try {
+            JsonNode players = objectMapper.readTree(response.substring(3));
+            if (!players.isArray() || players.size() == 0) {
+                return null;
+            }
+            return objectMapper.treeToValue(players.get(0), Player.class);
+        } catch (JsonProcessingException e) {
+            throw new RuntimeException("Error parsing player for token", e);
+        }
+    }
+
+    public Room getRoomByCode(String roomCode) {
+        if (roomCode == null) {
+            return null;
+        }
+        String response = dbRepository.findByField(ROOMS_COLLECTION, "code", roomCode);
+        if (response == null || !response.startsWith("OK ")) {
+            return null;
+        }
+        try {
+            JsonNode rooms = objectMapper.readTree(response.substring(3));
+            if (!rooms.isArray() || rooms.size() == 0) {
+                return null;
+            }
+            return objectMapper.treeToValue(rooms.get(0), Room.class);
+        } catch (JsonProcessingException e) {
+            throw new RuntimeException("Error parsing room for code " + roomCode, e);
+        }
     }
 
     public Room createRoom(String creatorId) {
@@ -155,6 +196,63 @@ public class RoomService {
             throw new RuntimeException("Error processing room data", e);
         }
 
+        ObjectNode game = createGame(roomId, players);
+
+        ObjectNode patch = objectMapper.createObjectNode();
+        patch.set(BOARD_PROPERTY, objectMapper.valueToTree(board));
+        patch.set(GAME_PROPERTY, game);
+        dbRepository.update(ROOMS_COLLECTION, roomId, patch.toString());
+
+        return roomId;
+    }
+
+    public void resetGame(String roomId) {
+        if (roomId == null || roomId.isEmpty()) {
+            throw new IllegalStateException("Room not found");
+        }
+
+        String room = dbRepository.findById(ROOMS_COLLECTION, roomId);
+        if (room == null || !room.startsWith("OK ")) {
+            throw new IllegalStateException("Room not found");
+        }
+
+        List<Player> players;
+        Board board;
+
+        try {
+            JsonNode roomNode = objectMapper.readTree(room.substring(3));
+            if (!roomNode.hasNonNull(GAME_PROPERTY)) {
+                throw new IllegalStateException("Game is ongoing or not started");
+            }
+            JsonNode boardNode = roomNode.get(BOARD_PROPERTY);
+            if (boardNode == null || boardNode.isNull()) {
+                throw new IllegalStateException("Room has no board");
+            }
+            board = objectMapper.convertValue(boardNode, Board.class);
+            Room roomData = objectMapper.treeToValue(roomNode, Room.class);
+            players = roomData.getPlayers();
+            if (players == null || players.isEmpty()) {
+                throw new IllegalStateException("Room has no players");
+            }
+            boardService.resetBoard(board);
+        } catch (IOException e) {
+            throw new RuntimeException("Error processing room data", e);
+        }
+
+        for (Player player : players) {
+            resetPlayer(player.getId());
+        }
+
+        deleteTurnsForRoom(roomId);
+        ObjectNode game = createGame(roomId, players);
+
+        ObjectNode patch = objectMapper.createObjectNode();
+        patch.set(BOARD_PROPERTY, objectMapper.valueToTree(board));
+        patch.set(GAME_PROPERTY, game);
+        dbRepository.update(ROOMS_COLLECTION, roomId, patch.toString());
+    }
+
+    private ObjectNode createGame(String roomId, List<Player> players) {
         List<String> playerIds = new ArrayList<>();
         for (Player player : players) {
             playerIds.add(player.getId());
@@ -182,13 +280,29 @@ public class RoomService {
         String turnId = extractId(dbRepository.insert(TURNS_COLLECTION, objectMapper.valueToTree(turn).toString()));
         turn.setId(turnId);
         game.put("currentTurnId", turnId);
+        return game;
+    }
 
+    private void resetPlayer(String playerId) {
         ObjectNode patch = objectMapper.createObjectNode();
-        patch.set(BOARD_PROPERTY, objectMapper.valueToTree(board));
-        patch.set(GAME_PROPERTY, game);
-        dbRepository.update(ROOMS_COLLECTION, roomId, patch.toString());
+        patch.put("balance", STARTING_BALANCE);
+        patch.put("status", ACTIVE_STATUS);
+        dbRepository.update(PLAYERS_COLLECTION, playerId, patch.toString());
+    }
 
-        return roomId;
+    private void deleteTurnsForRoom(String roomId) {
+        String response = dbRepository.findByField(TURNS_COLLECTION, "gameId", roomId);
+        if (response == null || !response.startsWith("OK ")) {
+            return;
+        }
+        try {
+            JsonNode turns = objectMapper.readTree(response.substring(3));
+            for (JsonNode turn : turns) {
+                dbRepository.delete(TURNS_COLLECTION, turn.get("id").asText());
+            }
+        } catch (JsonProcessingException e) {
+            throw new RuntimeException("Error deleting turns for room " + roomId, e);
+        }
     }
 
     private void ensureTurnsCollection() {

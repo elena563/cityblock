@@ -61,6 +61,19 @@ public class BoardService {
         return RANDOM.nextInt(6) + 1;
     }
 
+    public Board resetBoard(Board board) throws IOException {
+        board.setDecks(boardFactory.createDecks());
+        for (Piece piece : board.getPieces()) {
+            piece.setPosition(0);
+        }
+        for (Space space : board.getSpaces()) {
+            if (space instanceof Ownable ownable) {
+                ownable.setOwnerPlayerId(null);
+            }
+        }
+        return board;
+    }
+
     private Board getBoardByRoomId(String roomId) {
         String response = dbRepository.findById("rooms", roomId);
         if (response == null || !response.startsWith("OK ")) {
