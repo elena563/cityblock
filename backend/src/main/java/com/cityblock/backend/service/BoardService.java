@@ -19,6 +19,7 @@ import com.cityblock.backend.entity.Player;
 import com.cityblock.backend.entity.Space;
 import com.cityblock.backend.entity.TaxSpace;
 import com.cityblock.backend.entity.enums.Color;
+import com.cityblock.backend.entity.enums.PlayerStatus;
 import com.cityblock.backend.entity.enums.SpaceType;
 import com.cityblock.backend.factory.BoardFactory;
 import com.cityblock.backend.repository.DBRepository;
@@ -31,6 +32,8 @@ public class BoardService {
     private final ObjectMapper objectMapper;
     private final BalanceService balanceService;
     private static final int PASS_GO_BONUS = 200;
+    private static final String ROOMS_COLLECTION = "rooms";
+    private static final String BOARD_PROPERTY = "board";
 
     public record MoveResult(int position, boolean passGo) {}
 
@@ -75,13 +78,13 @@ public class BoardService {
     }
 
     private Board getBoardByRoomId(String roomId) {
-        String response = dbRepository.findById("rooms", roomId);
+        String response = dbRepository.findById(ROOMS_COLLECTION, roomId);
         if (response == null || !response.startsWith("OK ")) {
             throw new IllegalStateException("Room not found: " + roomId);
         }
         try {
             JsonNode roomNode = objectMapper.readTree(response.substring(3));
-            return objectMapper.convertValue(roomNode.get("board"), Board.class);
+            return objectMapper.convertValue(roomNode.get(BOARD_PROPERTY), Board.class);
         } catch (JsonProcessingException e) {
             throw new RuntimeException("Error parsing board for room " + roomId, e);
         }
@@ -104,8 +107,8 @@ public class BoardService {
         int newPosition = (currentPosition + diceRoll) % board.getSpaces().size();
         piece.setPosition(newPosition);
         ObjectNode patch = objectMapper.createObjectNode();
-        patch.set("board", objectMapper.valueToTree(board));
-        dbRepository.update("rooms", roomId, patch.toString());
+        patch.set(BOARD_PROPERTY, objectMapper.valueToTree(board));
+        dbRepository.update(ROOMS_COLLECTION, roomId, patch.toString());
 
         boolean passGo = this.checkPassGo(newPosition, currentPosition);
         if (passGo) {
@@ -130,12 +133,7 @@ public class BoardService {
             }
 
             String ownerId = ownable.getOwnerPlayerId();
-            if (ownerId == null) {
-                // Handle unowned property logic (e.g., allow purchase)
-                // You can implement the logic to allow the player to purchase the property here.
-                return;
-            }
-            if (!ownerId.equals(playerId)) {
+            if (ownerId != null && !ownerId.equals(playerId)) {
                 balanceService.payRent(playerId, ownerId, ownable.getBaseRent());
             }
         } else if (SpaceType.TAX.equals(spaceType)) {
@@ -147,5 +145,44 @@ public class BoardService {
             // Handle chance space logic (e.g., draw a card)
             // You can implement the logic to draw a chance card here.
         }
+    }
+
+    public Ownable getUnownedOwnableAt(String playerId, String roomId) {
+        Board board = getBoardByRoomId(roomId);
+        Piece piece = findPiece(board, playerId);
+        if (piece == null) {
+            return null;
+        }
+        Space space = board.getSpaces().get(piece.getPosition());
+        return space instanceof Ownable ownable && ownable.getOwnerPlayerId() == null ? ownable : null;
+    }
+
+    public boolean buyProperty(String playerId, String roomId) {
+        Board board = getBoardByRoomId(roomId);
+        Piece piece = findPiece(board, playerId);
+        if (piece == null) {
+            throw new IllegalStateException("Player piece not found for player: " + playerId);
+        }
+
+        Space space = board.getSpaces().get(piece.getPosition());
+        if (!(space instanceof Ownable ownable) || ownable.getOwnerPlayerId() != null) {
+            throw new IllegalStateException("No unowned purchasable property at position " + piece.getPosition());
+        }
+
+        Player player = balanceService.getPlayer(playerId);
+        if (player == null) {
+            throw new IllegalArgumentException("Player not found: " + playerId);
+        }
+        if (player.getStatus() == PlayerStatus.ELIMINATED || player.getBalance() < ownable.getPrice()) {
+            return false;
+        }
+
+        balanceService.subtractBalance(playerId, ownable.getPrice());
+        ownable.setOwnerPlayerId(playerId);
+
+        ObjectNode patch = objectMapper.createObjectNode();
+        patch.set(BOARD_PROPERTY, objectMapper.valueToTree(board));
+        dbRepository.update(ROOMS_COLLECTION, roomId, patch.toString());
+        return true;
     }
 }

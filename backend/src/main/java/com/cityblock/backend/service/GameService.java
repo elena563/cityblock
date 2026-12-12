@@ -12,6 +12,7 @@ import com.cityblock.backend.entity.Turn;
 import com.cityblock.backend.entity.enums.GameStatus;
 import com.cityblock.backend.entity.enums.PlayerStatus;
 import com.cityblock.backend.entity.enums.TurnPhase;
+import com.cityblock.backend.entity.enums.ActionOption;
 import com.cityblock.backend.repository.DBRepository;
 import com.cityblock.backend.service.BoardService.MoveResult;
 
@@ -98,9 +99,34 @@ public class GameService {
             throw new IllegalStateException("Piece not found for player " + playerId);
         }
 
+        if (boardService.getUnownedOwnableAt(playerId, roomId) != null) {
+            // TODO: ask the player through the websocket
+            applyAction(playerId, roomId, ActionOption.PASS_TURN);
+        }
+
         endTurn(roomId, game, turn);
 
         return moveResult;
+    }
+
+    public void applyChosenAction(String token, String roomId, ActionOption action) {
+        if (token == null || roomId == null || action == null) {
+            throw new IllegalArgumentException("Token, room ID and action cannot be null");
+        }
+
+        Player player = roomService.getPlayerByToken(token);
+        if (player == null) {
+            throw new IllegalArgumentException("Invalid token");
+        }
+
+        applyAction(player.getId(), roomId, action);
+    }
+
+    private void applyAction(String playerId, String roomId, ActionOption action) {
+        switch (action) {
+            case BUY_PROPERTY -> boardService.buyProperty(playerId, roomId);
+            case PASS_TURN -> { }
+        }
     }
 
     private void endTurn(String roomId, Game game, Turn currentTurn) {
